@@ -555,6 +555,7 @@ function localLoad() {
 }
 function localSave() {
   try { localStorage.setItem(LS_KEY, JSON.stringify({ people: PEOPLE, logs: LOGS.slice(0, 60), outbox: OUTBOX.slice(-200), khach: KHACH })); } catch (e) {}
+  henDongBo();
 }
 const self_ = () => PEOPLE.find(p => p.quanHe === "Bản thân");
 const coLuan = () => !!(SRV.url && SRV.info && SRV.info.co_luan);
@@ -603,8 +604,8 @@ async function initStore() {
   renderPeople(); renderLogs(); fillPeopleSelects(); applyXung(); bdVeQuanTam();
   await checkServer();
   if (!KHACH.dongY || !self_()) openPersonSheet(self_() || null, { welcome: true });
-  else if (canKichHoat() || gioiHan()) { if (await kiemKichHoat()) flushOutbox(); }
-  else flushOutbox();
+  else if (canKichHoat() || gioiHan()) { if (await kiemKichHoat()) { flushOutbox(); dongBo(true); } }
+  else { flushOutbox(); dongBo(true); }
   if (KHACH.dongY && self_() && (KHACH.kichHoat === "da" || !canKichHoat())) bdKhoiDong();
 }
 async function savePerson(p) {
@@ -619,7 +620,7 @@ async function savePerson(p) {
   return id;
 }
 async function updatePerson(id, patch) { const p = PEOPLE.find(x => x.id === id); if (p) Object.assign(p, patch); localSave(); renderPeople(); }
-async function deletePerson(id) { PEOPLE = PEOPLE.filter(x => x.id !== id); localSave(); renderPeople(); fillPeopleSelects(); }
+async function deletePerson(id) { danhDauXoa(id); PEOPLE = PEOPLE.filter(x => x.id !== id); localSave(); renderPeople(); fillPeopleSelects(); }
 async function saveLog(entry) {
   const id = entry.id || ("l" + uid() + uid());
   const body = { ...entry }; delete body.id;
@@ -628,8 +629,98 @@ async function saveLog(entry) {
   localSave(); renderLogs(); return id;
 }
 async function updateLog(id, patch) { const l = LOGS.find(x => x.id === id); if (l) Object.assign(l, patch); localSave(); renderLogs(); }
-async function deleteLog(id) { LOGS = LOGS.filter(x => x.id !== id); localSave(); renderLogs(); }
+async function deleteLog(id) { danhDauXoa(id); LOGS = LOGS.filter(x => x.id !== id); localSave(); renderLogs(); }
 const personById = id => PEOPLE.find(p => p.id === id);
+
+/* ---------- đồng bộ hồ sơ theo số điện thoại (22/11/2026) ----------
+   "Thông tin đã nhập" và "Các lần đã xem" vốn chỉ nằm trong máy. App cài trên màn hình iPhone có bộ nhớ riêng,
+   đổi máy cũng mất. Nay tài khoản đã kích hoạt gửi một bản sao (nén) lên máy chủ; máy khác cùng số điện thoại
+   lấy về gộp lại. Gộp theo mã; trùng người (Bản thân, hoặc cùng tên + thông tin sinh) giữ mã cũ trên máy chủ. */
+const DONG_KEY = "sotuvi.dongbo.v1", DONG_TOI_DA = 1400000;
+let DONG = (() => { try { return Object.assign({ phien: "", bam: "", xoa: [], keoLuc: 0 }, JSON.parse(localStorage.getItem(DONG_KEY) || "{}")); } catch (e) { return { phien: "", bam: "", xoa: [], keoLuc: 0 }; } })();
+let DONG_CHAY = null, DONG_HEN = 0;
+function luuDong() { try { localStorage.setItem(DONG_KEY, JSON.stringify({ phien: DONG.phien, bam: DONG.bam, xoa: (DONG.xoa || []).slice(-400), keoLuc: DONG.keoLuc })); } catch (e) {} }
+function danhDauXoa(id) { if (id && !(DONG.xoa || []).includes(id)) { DONG.xoa = [...(DONG.xoa || []), id].slice(-400); luuDong(); } }
+const choDong = () => !!(SRV.url && KHACH.id && SRV.info && (KHACH.kichHoat === "da" || !canKichHoat()));
+function henDongBo() { clearTimeout(DONG_HEN); DONG_HEN = setTimeout(() => dongBo(false), 6000); }
+function bamChuoi(s) { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return s.length + ":" + h; }
+function anhHoSo(bot = 0) { return JSON.stringify({ v: 1, people: PEOPLE, logs: LOGS.slice(0, Math.max(0, 60 - bot)), xoa: DONG.xoa || [] }); }
+async function nenChuoi(s) {
+  if (typeof CompressionStream === "undefined") return "js:" + s;
+  const buf = new Uint8Array(await new Response(new Blob([s]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer());
+  let bin = ""; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+  return "gz:" + btoa(bin);
+}
+async function moChuoi(s) {   // trả chuỗi JSON gốc
+  if (!s) return null;
+  if (s.startsWith("js:")) return s.slice(3);
+  if (!s.startsWith("gz:") || typeof DecompressionStream === "undefined") return null;
+  const bin = atob(s.slice(3)), u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+}
+function tronHoSo(a, b) {
+  const xoa = [...new Set([...(b.xoa || []), ...(a.xoa || [])])].slice(-400), X = new Set(xoa);
+  const khoa = p => p.quanHe === "Bản thân" ? "#banthan" : String(p.ten || "").trim().toLowerCase() + "|" + sigOf(p);
+  const moiHon = (x, y) => String(x.capNhat || "") >= String(y.capNhat || "");
+  const doi = {}, ppl = [];
+  for (const p of [...(b.people || []), ...(a.people || [])]) {
+    if (!p || !p.id || X.has(p.id)) continue;
+    let i = ppl.findIndex(q => q.id === p.id);
+    if (i < 0) { i = ppl.findIndex(q => khoa(q) === khoa(p)); if (i >= 0) doi[p.id] = ppl[i].id; }
+    if (i < 0) ppl.push(p); else if (moiHon(p, ppl[i])) ppl[i] = { ...p, id: ppl[i].id };
+  }
+  const lg = new Map();
+  for (const l0 of [...(b.logs || []), ...(a.logs || [])]) {
+    if (!l0 || !l0.id || X.has(l0.id)) continue;
+    const l = { ...l0 }; if (doi[l.pid]) l.pid = doi[l.pid]; if (doi[l.pid2]) l.pid2 = doi[l.pid2];
+    const o = lg.get(l.id); if (!o || JSON.stringify(l).length > JSON.stringify(o).length) lg.set(l.id, l);   // bản có bài luận dài hơn
+  }
+  const logs = [...lg.values()].sort((x, y) => String(y.ts || "").localeCompare(String(x.ts || ""))).slice(0, 60);
+  return { people: ppl.sort(byRank), logs, xoa };
+}
+function apDungHoSo(m) {
+  const truoc = JSON.stringify([PEOPLE, LOGS]);
+  PEOPLE = m.people; LOGS = m.logs; DONG.xoa = m.xoa;
+  if (JSON.stringify([PEOPLE, LOGS]) === truoc) return;
+  localSave(); renderPeople(); renderLogs(); fillPeopleSelects(); applyXung();
+  try { bdVeQuanTam(); } catch (e) {}
+}
+async function keoVeGop() {
+  const j = await callServer({ action: "layhoso" }, 30000);
+  if (!j || !j.ok) return false;
+  if (j.hoso) {
+    const t = await moChuoi(j.hoso); if (!t) return false;   // máy này không đọc được bản nén: thôi, không ghi đè
+    apDungHoSo(tronHoSo({ people: PEOPLE, logs: LOGS, xoa: DONG.xoa }, JSON.parse(t)));
+    if (bamChuoi(anhHoSo()) === bamChuoi(t)) DONG.bam = bamChuoi(t);   // trong máy y như máy chủ: khỏi gửi lại
+  }
+  DONG.phien = j.phien || ""; DONG.keoLuc = Date.now(); return true;
+}
+// keoVe = true: lấy bản trên máy chủ về gộp trước (mở trang, vừa kích hoạt); false: chỉ gửi khi trong máy có thay đổi.
+function dongBo(keoVe) {
+  if (!choDong()) return Promise.resolve();
+  if (DONG_CHAY) return DONG_CHAY;
+  DONG_CHAY = (async () => {
+    await 0;   // để khối finally luôn chạy sau khi DONG_CHAY đã được gán
+    try {
+      if ((keoVe || !DONG.keoLuc) && !(await keoVeGop())) return;
+      for (let lan = 0; lan < 3; lan++) {
+        let s = anhHoSo(), bam = bamChuoi(s);
+        if (bam === DONG.bam) break;
+        let goi = await nenChuoi(s);
+        for (let bot = 10; goi.length > DONG_TOI_DA && bot <= 60; bot += 10) goi = await nenChuoi(anhHoSo(bot));   // quá lớn: bớt lần xem cũ
+        const j = await callServer({ action: "luuhoso", hoso: goi, phienTruoc: DONG.phien }, 45000);
+        if (j && j.ok) { DONG.phien = j.phien || ""; DONG.bam = bam; break; }
+        if (j && j.ma_loi === "phien_cu" && await keoVeGop()) continue;   // máy khác vừa gửi: lấy về gộp rồi gửi lại
+        break;
+      }
+    } catch (e) {}
+    finally { luuDong(); DONG_CHAY = null; }
+  })();
+  return DONG_CHAY;
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - (DONG.keoLuc || 0) > 120000) dongBo(true); });
+window.addEventListener("online", () => dongBo(false));
 function byRank(a, b) { const r = p => { const i = QUAN_HE.indexOf(p.quanHe); return i < 0 ? 99 : i; }; return r(a) - r(b) || String(a.ten).localeCompare(String(b.ten), "vi"); }
 
 /* ============================================================ giao diện sổ */
@@ -760,6 +851,7 @@ function openPersonSheet(p, opt = {}) {
         if (!j || !j.ok) { $("#fSave").disabled = false; $("#fGs").disabled = false; return void (chk.textContent = j ? j.loi : "Chưa kết nối được máy chủ. Mời thử lại sau ít phút."); }
         KHACH.kichHoat = j.trangThai; localSave();
         if (j.trangThai !== "da") return openKichHoatSheet();
+        dongBo(true);
       }
       if (sau) return sau({ ...np, id });
       closeSheet(); toast(welcome ? `Chào Thí Chủ ${ten.trim().split(/\s+/).pop()}! Mời Thí Chủ bắt đầu xem.` : p ? "Đã cập nhật" : `Đã thêm ${ten}`);
@@ -806,7 +898,7 @@ function openKichHoatSheet(loi, chuGui) {
     $("#kOk").disabled = false;
     if (j && j.ok) {
       KHACH.kichHoat = "da"; localSave(); closeSheet();
-      toast(`Đã kích hoạt. Mời ${xg()} bắt đầu xem.`); flushOutbox(); capNhatLuot(); setTimeout(bdKhoiDong, 1200); return;
+      toast(`Đã kích hoạt. Mời ${xg()} bắt đầu xem.`); flushOutbox(); capNhatLuot(); dongBo(true); setTimeout(bdKhoiDong, 1200); return;
     }
     if (j && j.ma_loi === "khoa") { KHACH.kichHoat = "khoa"; localSave(); return openKichHoatSheet(); }
     if (j && j.ma_loi === "chua_dang_ky") return openPersonSheet(self_() || null, { welcome: true });
@@ -888,7 +980,7 @@ function openSmsSheet(loi) {
       try { FB.auth.signOut(); } catch (e) {}
       if (j && j.ok) {
         KHACH.kichHoat = "da"; localSave(); closeSheet();
-        toast(`Đã kích hoạt. Mời ${xg()} bắt đầu xem.`); flushOutbox(); capNhatLuot(); setTimeout(bdKhoiDong, 1200); return;
+        toast(`Đã kích hoạt. Mời ${xg()} bắt đầu xem.`); flushOutbox(); capNhatLuot(); dongBo(true); setTimeout(bdKhoiDong, 1200); return;
       }
       if (j && j.ma_loi === "khoa") { KHACH.kichHoat = "khoa"; localSave(); return openKichHoatSheet(); }
       if (j && j.ma_loi === "chua_dang_ky") return openPersonSheet(self_() || null, { welcome: true });
