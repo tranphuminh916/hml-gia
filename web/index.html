@@ -6,6 +6,11 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Tử Vi Bí Điển">
 <meta name="theme-color" content="#14111a">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
 <title>Tử Vi Bí Điển</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -180,6 +185,14 @@ nav.tabbar button.on{color:var(--bd-gold)}
 .bd-doors{display:flex;gap:8px;justify-content:center;margin:10px 0 14px}
 .bd-door{width:64px;height:84px;border:1.5px solid #c9a45c;border-radius:32px 32px 4px 4px;background:#1f1a27;color:#c9a45c;font-family:"Noto Serif",serif;font-size:12.5px;padding:0 0 8px;display:flex;align-items:flex-end;justify-content:center}
 .bd-door.on{border-color:#e8786b;color:#fff;background:#b3382c}
+/* cài lên màn hình như ứng dụng */
+.cai-app{position:fixed;left:10px;right:10px;bottom:calc(74px + var(--safe-b));z-index:40;display:flex;align-items:center;gap:10px;background:var(--bd-ink,#14111a);color:#e8dcc0;border:1px solid var(--bd-gold,#c9a45c);border-radius:12px;padding:10px 10px 10px 12px;box-shadow:0 6px 24px rgba(0,0,0,.35);font-size:13.5px;line-height:1.4}
+.cai-app[hidden]{display:none}
+.cai-app img{width:40px;height:40px;border-radius:9px;flex:none}
+.cai-app .ca-txt{flex:1;min-width:0}
+.cai-app .ca-txt > b{display:block;color:var(--bd-gold,#c9a45c);font-family:"Noto Serif",serif;font-size:14.5px}
+.cai-app button.gold{flex:none;padding:7px 14px}
+.cai-app .ca-x{flex:none;background:none;border:none;color:#a89a80;font-size:22px;line-height:1;padding:2px 4px}
 </style>
 </head>
 <body>
@@ -2275,6 +2288,45 @@ $("#tabbar").onclick = e => { const b = e.target.closest("button[data-tab]"); if
   fillPeopleSelects();
   initStore();
   loadEngine();
+})();
+</script>
+<div id="caiApp" class="cai-app" hidden>
+  <img alt="">
+  <div class="ca-txt"><b>Cài Bí Điển lên màn hình</b><span id="caTxt"></span></div>
+  <button id="caNut" class="gold" hidden>Cài</button>
+  <button id="caDong" class="ca-x" aria-label="Đóng">×</button>
+</div>
+<script>
+// Bản web cài như ứng dụng: bộ đệm (sw.js) + hướng dẫn cài. Không chạy khi trang nằm trong Apps Script.
+(function caiApp() {
+  "use strict";
+  const trongGAS = !!(window.google && google.script && google.script.run);
+  if (trongGAS || !(location.protocol === "https:" || location.hostname === "localhost")) return;
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+  if (matchMedia("(display-mode: standalone)").matches || navigator.standalone === true) return;
+  const KHOA = "sotuvi.caiapp.an";
+  let an = 0; try { an = +localStorage.getItem(KHOA) || 0; } catch (e) {}
+  if (Date.now() - an < 7 * 864e5) return;
+  const ua = navigator.userAgent;
+  const iOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const android = /Android/i.test(ua);
+  const trongApp = /FBAN|FBAV|FB_IAB|Instagram|Zalo|Line\/|TikTok|musical_ly|Messenger|MicroMessenger/i.test(ua);
+  const box = document.getElementById("caiApp"), txt = document.getElementById("caTxt"), nut = document.getElementById("caNut");
+  const hien = (t) => { txt.innerHTML = t; box.querySelector("img").src = "icons/icon-192.png"; box.hidden = false; };
+  document.getElementById("caDong").onclick = () => { box.hidden = true; try { localStorage.setItem(KHOA, String(Date.now())); } catch (e) {} };
+  window.addEventListener("appinstalled", () => { box.hidden = true; });
+  window.addEventListener("beforeinstallprompt", (ev) => {
+    ev.preventDefault();
+    nut.hidden = false;
+    nut.onclick = async () => { ev.prompt(); try { await ev.userChoice; } catch (e) {} box.hidden = true; };
+    hien("Mở nhanh như ứng dụng, không cần tải từ cửa hàng.");
+  });
+  setTimeout(() => {
+    if (!box.hidden) return;
+    if (trongApp) hien(iOS ? "Thí Chủ bấm <b>⋯</b> ở góc, chọn <b>Mở bằng Safari</b> rồi cài." : "Thí Chủ bấm <b>⋮</b> ở góc, chọn <b>Mở bằng trình duyệt</b> rồi cài.");
+    else if (iOS) hien("Bấm nút <b>Chia sẻ</b> (hoặc <b>⋯</b> → Chia sẻ), chọn <b>Thêm vào Màn hình chính</b>.");
+    else if (android) hien("Bấm <b>⋮</b> của Chrome, chọn <b>Cài đặt ứng dụng</b> hoặc <b>Thêm vào màn hình chính</b>.");
+  }, 3000);
 })();
 </script>
 </body>

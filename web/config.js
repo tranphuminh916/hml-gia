@@ -1,2 +1,2 @@
-// Địa chỉ máy chủ Apps Script (ô "URL ứng dụng web" khi triển khai). Để trống = chạy thử, không lưu, không luận.
-window.SO_TU_VI = { mayChu: "" };
+// Địa chỉ máy chủ Apps Script (bản hmlvn đang chạy). Trang trong Apps Script bỏ qua tệp này.
+window.SO_TU_VI = { mayChu: "https://script.google.com/macros/s/AKfycbzTlTqirQYLfGpW72SiGiNi2i_pkGM6IWQqYnzngHHSpmrViXrdGGTOHwYXZaRpHney/exec" };
