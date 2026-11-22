@@ -1,6 +1,6 @@
 // Tử Vi Bí Điển – bộ đệm để mở nhanh như ứng dụng và lập lá số được khi mất mạng.
 // Phần luận và mọi lệnh gửi máy chủ (Apps Script, Firebase) luôn đi thẳng mạng, không lưu.
-const VER = "bd-app-1";
+const VER = "bd-app-2";
 const CDN = "bd-cdn-1";
 const SHELL = [
   "./", "./index.html", "./config.js", "./manifest.webmanifest",
@@ -27,18 +27,15 @@ function laThuVien(u) {
     u.hostname === "fonts.gstatic.com" || u.hostname === "fonts.googleapis.com";
 }
 
+// Tệp của trang: lấy bản mới trên mạng; mạng yếu quá 4 giây hoặc mất mạng thì dùng bản đã lưu.
 async function mangTruoc(req) {
   const c = await caches.open(VER);
-  try {
-    const r = await fetch(req);
-    if (r && r.ok) c.put(req, r.clone());
-    return r;
-  } catch (err) {
-    const hit = await c.match(req, { ignoreSearch: true }) ||
-      (req.mode === "navigate" ? await c.match("./index.html") : null);
-    if (hit) return hit;
-    throw err;
-  }
+  const cu = await c.match(req, { ignoreSearch: true }) ||
+    (req.mode === "navigate" ? await c.match("./index.html") : undefined);
+  const moi = fetch(req).then((r) => { if (r && r.ok) c.put(req, r.clone()); return r; });
+  if (!cu) return moi;
+  const cho = new Promise((ok) => setTimeout(() => ok(cu), 4000));
+  return Promise.race([moi.catch(() => cu), cho]);
 }
 
 async function demTruoc(req) {
