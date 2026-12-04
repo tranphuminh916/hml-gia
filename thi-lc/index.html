@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Bài thi Local Charge hàng xuất - HML</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f2f4f8; color: #1b1b1b; font-family: Arial, Helvetica, sans-serif;
+         -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  .wrap { max-width: 640px; margin: 0 auto; padding: 14px; }
+  .card { background: #fff; border-radius: 12px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  h1 { font-size: 20px; color: #1F3864; margin: 0 0 6px; line-height: 1.3; }
+  .sub { color: #555; font-size: 14px; margin-bottom: 14px; }
+  ul { padding-left: 20px; margin: 10px 0 16px; font-size: 15px; line-height: 1.5; }
+  label { display: block; font-weight: bold; font-size: 14px; margin: 12px 0 6px; }
+  input, select { width: 100%; font-size: 16px; padding: 11px 12px; border: 1px solid #c4ccd8; border-radius: 8px; background: #fff;
+                  -webkit-user-select: text; user-select: text; color: #1b1b1b; }
+  .btn { display: block; width: 100%; margin-top: 16px; padding: 14px; font-size: 16px; font-weight: bold; color: #fff;
+         background: #1F3864; border: 0; border-radius: 10px; cursor: pointer; }
+  .btn:disabled { background: #9aa6bd; cursor: default; }
+  .err { color: #9c0006; background: #fdecea; border-radius: 8px; padding: 10px 12px; margin-top: 12px; font-size: 14px; display: none; }
+  .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 14px; color: #555; }
+  .timer { font-size: 24px; font-weight: bold; color: #1F3864; font-variant-numeric: tabular-nums; }
+  .timer.low { color: #c62828; }
+  .bar { height: 8px; background: #e3e7ef; border-radius: 4px; overflow: hidden; margin-bottom: 14px; }
+  .bar i { display: block; height: 100%; width: 100%; background: #2e7d32; }
+  .bar i.low { background: #c62828; }
+  .q { font-size: 17px; line-height: 1.45; font-weight: bold; margin: 6px 0 12px; }
+  .opt { display: flex; gap: 10px; width: 100%; text-align: left; padding: 12px 14px; margin: 8px 0; font-size: 16px; line-height: 1.4;
+         background: #fff; color: #1b1b1b; border: 2px solid #d0d7e2; border-radius: 10px; cursor: pointer; font-family: inherit; }
+  .opt b { flex: 0 0 auto; }
+  .opt.sel { border-color: #1F3864; background: #e8eefb; }
+  .warn { display: none; background: #fff4e5; color: #8a4b00; border-radius: 8px; padding: 10px 12px; font-size: 14px; margin-bottom: 10px; }
+  .center { text-align: center; }
+  .kq { font-size: 22px; margin: 18px 0; color: #1F3864; }
+</style>
+</head>
+<body>
+<div class="wrap" id="app"><div class="card">Đang tải bài thi...</div></div>
+<script>
+// Máy chủ chấm bài: Apps Script "Hệ thống thi Local Charge hàng xuất - Sales HML" (marcus@hmlvn.com).
+// Gọi bằng POST không kèm tài khoản Google (credentials: 'omit') nên máy đăng nhập nhiều tài khoản vẫn vào được.
+var API = 'https://script.google.com/macros/s/AKfycbxKrTI7ZncK6mx9Ojvsly_DlU8DJz8uQaORT7TI64U9uh7WvR2XtY50EIRSetiZ8SL2AQ/exec';
+var TK = null, cur = null, sel = -1, timerId = null, endAt = 0, busy = false;
+try { TK = localStorage.getItem('hml_lc_tk'); } catch (e) {}
+var app = document.getElementById('app');
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+function luuTk(t) { TK = t; try { if (t) localStorage.setItem('hml_lc_tk', t); else localStorage.removeItem('hml_lc_tk'); } catch (e) {} }
+
+function post(fn, args) {
+  return fetch(API, {
+    method: 'POST', credentials: 'omit', redirect: 'follow',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ fn: fn, args: args })
+  }).then(function (r) { return r.json(); });
+}
+
+function goi(fn, args, cb, lan) {
+  lan = lan || 0;
+  busy = true;
+  post(fn, args)
+    .then(function (x) { busy = false; cb(x); })
+    .catch(function () {
+      if (lan < 3) { setTimeout(function () { goi(fn, args, cb, lan + 1); }, 1500); }
+      else { busy = false; loiChung('Mất kết nối. Hãy kiểm tra mạng rồi tải lại trang, bài làm được giữ nguyên.'); }
+    });
+}
+
+function loiChung(msg) {
+  var e = document.getElementById('err');
+  if (e) { e.textContent = msg; e.style.display = 'block'; } else { alertBox(msg); }
+}
+function alertBox(msg) { app.innerHTML = '<div class="card"><div class="err" style="display:block">' + esc(msg) + '</div></div>'; }
+
+function manHinhDau(msg) {
+  clearInterval(timerId); cur = null;
+  app.innerHTML =
+    '<div class="card">' +
+    '<h1>Bài thi Local Charge hàng xuất</h1>' +
+    '<div class="sub">HML Logistics - Sales · Sea FCL/LCL, Air, DAP</div>' +
+    '<ul>' +
+    '<li><b>18 câu</b> trắc nghiệm: phụ phí hãng tàu, local charge, hàng air, DAP, DEM/DET, thu hộ và doanh thu.</li>' +
+    '<li>Có <b>2 đề theo kinh nghiệm</b>. Mỗi người nhận một đề riêng, bốc ngẫu nhiên.</li>' +
+    '<li>Mỗi lần chỉ hiện <b>1 câu</b>, mỗi câu có <b>đồng hồ đếm ngược riêng</b> (30 đến 75 giây tùy câu).</li>' +
+    '<li>Hết giờ hệ thống <b>tự chuyển câu</b>, câu đó tính sai. Không quay lại câu trước.</li>' +
+    '<li>Tổng thời gian tối đa khoảng <b>14 phút</b>. Làm xong câu cuối là tự nộp bài.</li>' +
+    '<li>Có <b>câu điểm liệt</b>: sai từ 2 câu điểm liệt là không đạt.</li>' +
+    '<li>Rời khỏi màn hình bài thi (chuyển ứng dụng, mở tab khác) sẽ <b>bị ghi lại</b>.</li>' +
+    '<li>Mỗi người chỉ được làm <b>1 lần</b>.</li>' +
+    '</ul>' +
+    '<label for="ten">Họ và tên</label><input id="ten" autocomplete="name" maxlength="60">' +
+    '<label for="vp">Văn phòng</label><select id="vp"><option value="">Chọn văn phòng</option><option>Hà Nội</option><option>Hải Phòng</option></select>' +
+    '<label for="kn">Kinh nghiệm làm sales logistics</label><select id="kn"><option value="">Chọn kinh nghiệm</option><option value="B">Dưới 2 năm</option><option value="N">Từ 2 năm trở lên</option></select>' +
+    '<button class="btn" id="go">Bắt đầu làm bài</button>' +
+    '<div class="err" id="err"></div>' +
+    '</div>';
+  if (msg) loiChung(msg);
+  document.getElementById('go').onclick = function () {
+    var ten = document.getElementById('ten').value.replace(/\s+/g, ' ').trim();
+    var vp = document.getElementById('vp').value;
+    var kn = document.getElementById('kn').value;
+    if (ten.length < 3 || !vp || !kn) { loiChung('Vui lòng nhập đủ họ tên, văn phòng và kinh nghiệm.'); return; }
+    this.disabled = true; this.textContent = 'Đang mở bài thi...';
+    goi('btBatDau', [ten, vp, kn, null], hienThi);
+  };
+}
+
+function hienThi(x) {
+  clearInterval(timerId);
+  if (!x) { manHinhDau('Có lỗi, vui lòng thử lại.'); return; }
+  if (x.loi) { if (x.xoa) luuTk(null); manHinhDau(x.loi); return; }
+  if (x.tk) luuTk(x.tk);
+  if (x.xong) { ketThuc(x); return; }
+  cur = x; sel = -1;
+  var html =
+    '<div class="card">' +
+    '<div class="top"><span>Câu <b>' + x.stt + '</b>/' + x.tong + ' · ' + esc(x.phan) + '</span><span class="timer" id="t"></span></div>' +
+    '<div class="bar"><i id="b"></i></div>' +
+    '<div class="warn" id="w"></div>' +
+    '<div class="q">' + esc(x.hoi) + '</div>';
+  for (var k = 0; k < x.pa.length; k++) {
+    html += '<button class="opt" data-k="' + k + '"><b>' + 'ABCD'.charAt(k) + '.</b><span>' + esc(x.pa[k]) + '</span></button>';
+  }
+  html += '<button class="btn" id="nx" disabled>' + (x.stt === x.tong ? 'Nộp bài' : 'Câu tiếp theo') + '</button>' +
+          '<div class="err" id="err"></div></div>';
+  app.innerHTML = html;
+  window.scrollTo(0, 0);
+  var opts = app.querySelectorAll('.opt');
+  for (var j = 0; j < opts.length; j++) {
+    opts[j].onclick = function () {
+      for (var m = 0; m < opts.length; m++) opts[m].classList.remove('sel');
+      this.classList.add('sel');
+      sel = Number(this.getAttribute('data-k'));
+      document.getElementById('nx').disabled = false;
+    };
+  }
+  document.getElementById('nx').onclick = function () { nop(sel); };
+  if (x.roi > 0) canhBao('Bạn đã rời khỏi màn hình bài thi ' + x.roi + ' lần. Hệ thống đã ghi lại.');
+  endAt = Date.now() + x.con * 1000;
+  dem();
+  timerId = setInterval(dem, 250);
+}
+
+function dem() {
+  if (!cur) return;
+  var left = Math.max(0, endAt - Date.now());
+  var s = Math.ceil(left / 1000);
+  var t = document.getElementById('t'), b = document.getElementById('b');
+  if (!t || !b) return;
+  t.textContent = s + 's';
+  var low = s <= 10;
+  t.className = 'timer' + (low ? ' low' : '');
+  b.className = low ? 'low' : '';
+  b.style.width = Math.max(0, Math.min(100, left / (cur.lim * 1000) * 100)) + '%';
+  if (left <= 0) { clearInterval(timerId); nop(-1); }
+}
+
+function nop(c) {
+  if (busy || !cur) return;
+  clearInterval(timerId);
+  var btns = app.querySelectorAll('button');
+  for (var k = 0; k < btns.length; k++) btns[k].disabled = true;
+  var nx = document.getElementById('nx');
+  if (nx) nx.textContent = c < 0 ? 'Hết giờ, đang chuyển câu...' : 'Đang lưu...';
+  var i = cur.i;
+  cur = null;
+  goi('btTraLoi', [TK, i, c], hienThi);
+}
+
+function canhBao(msg) {
+  var w = document.getElementById('w');
+  if (w) { w.textContent = msg; w.style.display = 'block'; }
+}
+
+function ketThuc(x) {
+  cur = null;
+  app.innerHTML =
+    '<div class="card center">' +
+    '<h1>Bạn đã hoàn thành bài thi</h1>' +
+    '<div class="sub">' + esc(x.ten) + '</div>' +
+    '<div class="kq">Số câu đúng: <b>' + x.dung + '/' + x.n + '</b></div>' +
+    '<p class="sub">Kết quả đã được gửi tới quản lý. Bạn có thể đóng trang này.</p>' +
+    '</div>';
+}
+
+document.addEventListener('visibilitychange', function () {
+  if (!TK || !cur) return;
+  if (document.hidden) { post('btRoi', [TK]).then(function (n) { if (cur) cur.roi = n; }).catch(function () {}); }
+  else { canhBao('Bạn vừa rời khỏi màn hình bài thi. Hệ thống đã ghi lại.'); }
+});
+document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+document.addEventListener('copy', function (e) { if (cur) e.preventDefault(); });
+
+if (TK) { goi('btHienTai', [TK], hienThi); }
+else { manHinhDau(''); }
+</script>
+</body>
+</html>
