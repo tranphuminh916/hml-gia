@@ -559,7 +559,9 @@ function localSave() {
 }
 const self_ = () => PEOPLE.find(p => p.quanHe === "Bản thân");
 const coLuan = () => !!(SRV.url && SRV.info && SRV.info.co_luan);
-// Xem việc tự luận (12/2026): một nút lập quẻ + luận luôn. Tắt nhanh: Script Property VIEC_TU_LUAN = 0, hoặc config.js viecTuLuan: false.
+// Tự luận (12/2026): Xem việc, Chọn ngày, Phong thủy nhà bấm một nút là tính + luận luôn.
+// Tắt nhanh cả ba: Script Property VIEC_TU_LUAN = 0, hoặc config.js viecTuLuan: false.
+let BO_TU_LUAN = false;   // khách chọn "chỉ xem số liệu" cho lần bấm kế tiếp
 const viecTuLuan = () => coLuan() && SRV.info.viec_tu_luan !== false && !(window.SO_TU_VI && window.SO_TU_VI.viecTuLuan === false);
 // Trang xưng "Tại Hạ", gọi khách là "Thí Chủ" (chủ trang chọn, 11/2026).
 function xg() { return "Thí Chủ"; }
@@ -597,7 +599,7 @@ async function flushOutbox() {
 window.addEventListener("online", () => flushOutbox());
 async function checkServer() {
   if (!SRV.url) { $("#srvNote").innerHTML = `<div class="notice">Trang đang chạy thử, chưa nối máy chủ nên chưa lưu lại được.</div>`; return; }
-  try { SRV.info = GAS ? await gasCall({ action: "trangthai" }) : await (await fetch(SRV.url + (SRV.url.includes("?") ? "&" : "?") + "api=1&t=" + Date.now())).json(); $("#srvNote").innerHTML = ""; $("#aiNote").hidden = !coLuan(); try { capNhatNutQue(); } catch (e) {} }
+  try { SRV.info = GAS ? await gasCall({ action: "trangthai" }) : await (await fetch(SRV.url + (SRV.url.includes("?") ? "&" : "?") + "api=1&t=" + Date.now())).json(); $("#srvNote").innerHTML = ""; $("#aiNote").hidden = !coLuan(); try { capNhatNutQue(); capNhatNutKhac(); } catch (e) {} }
   catch (e) { SRV.info = null; $("#srvNote").innerHTML = `<div class="notice">Chưa kết nối được máy chủ. ${Xg()} vẫn xem được số liệu; các lần xem sẽ được gửi khi có mạng.</div>`; }
 }
 async function initStore() {
@@ -1166,12 +1168,12 @@ async function renderResult(box, ctx) {
     box.innerHTML = `<div class="card">
     <h3>${esc(ctx.title)}</h3>${ctx.sub ? `<div class="kv">${esc(ctx.sub)}</div>` : ""}${ghiLuot}
     <div class="luanBox"><div class="luan"></div>
-    <div class="btns"><button class="primary full btnLuan" hidden>${tdKe(ctx).nut}</button></div></div>
+    <div class="btns"><button class="primary full btnLuan" hidden>${ctx.kind === "viec" ? tdKe(ctx).nut : "✨ Nhờ Điển Sư luận"}</button></div></div>
     <details class="sec"><summary>Số liệu gốc (dành cho người biết xem)</summary><div class="body"><div class="charts"></div>${parts}</div></details>
   </div>`;
     const cb = $(".charts", box), sd = $("details.sec", box);
     let daVe = false; sd.addEventListener("toggle", () => { if (sd.open && !daVe) { daVe = true; ctx.charts.forEach(c => mountChart(cb, c.html, c.label)); } });
-    $(".btnLuan", box).onclick = () => doLuanTronDoi(box, ctx);
+    $(".btnLuan", box).onclick = () => (ctx.kind === "viec" ? doLuanTronDoi(box, ctx) : doLuan(box, ctx));
     box.scrollIntoView({ behavior: "smooth", block: "start" });
     persistCtx(ctx);
     return true;
@@ -1320,11 +1322,13 @@ async function doLuan(box, ctx) {
   const out = $(".luan", box), btn = $(".btnLuan", box);
   if (!SRV.url) { out.innerHTML = `<div class="notice">Trang đang chạy thử, chưa nối máy chủ nên chưa có phần luận.</div>`; return; }
   if (SRV.info && SRV.info.co_luan === false) { out.innerHTML = `<div class="notice">Chủ trang chưa bật phần luận. Số liệu phía trên vẫn dùng được.</div>`; return; }
-  const hoiThem = $(".askMore", box).value.trim();
-  btn.disabled = true; btn.textContent = "Điển Sư đang luận…";
+  const hoiThem = ($(".askMore", box) || { value: "" }).value.trim();
+  btn.disabled = true; btn.textContent = "Điển Sư đang luận…"; if (ctx.tuLuan) btn.hidden = true;
   out.innerHTML = `<div class="luan-box"><div class="busy"><div class="spin"></div>Điển Sư đang khai quyển, thường mất 30–90 giây…</div></div>`;
-  const fail = msg => { out.innerHTML = `<div class="notice err">${esc(msg)}</div>`; btn.disabled = false; btn.textContent = "✨ Nhờ Điển Sư luận"; };
-  await persistCtx(ctx); await flushOutbox();
+  const fail = msg => { out.innerHTML = `<div class="notice err">${esc(msg)}</div>`; btn.disabled = false; btn.textContent = "✨ Nhờ Điển Sư luận"; btn.hidden = false; };
+  await persistCtx(ctx);
+  for (let k = 0; k < 150 && SRV.flushing; k++) await sleep(200);   // lần gửi trước còn đang chạy (tự luận ngay sau khi xem)
+  await flushOutbox();
   if (OUTBOX.some(x => x.luotId === ctx.logId)) return fail("Chưa gửi được lượt xem lên máy chủ (có thể do mạng). Mời " + xg() + " thử lại sau ít phút.");
   const me = self_();
   let j;
@@ -1454,14 +1458,15 @@ $("#btnNgay").onclick = async () => {
   if (huong) { args.push("--huong", huong); if (viec === "dongtho" && $("#ngSua").checked) args.push("--sua-nha"); if (viec === "antang" && $("#ngPhu").checked) args.push("--phu-tang"); }
   const label = VIEC_NGAY.find(v => v[0] === viec)[1];
   if (!(await conLuot(box))) return;
+  const tuLuan = await tuLuanLanNay(box, $("#btnNgay")); if (tuLuan === null) return;
   busy(box, "Đang chấm từng ngày…");
   try {
     const r = await py("nc", args);
     if (r.code) throw new Error(r.text);
     const ctx = { kind: "ngay", mon: "Chọn ngày: " + label, title: `${label}: ${fmtDate(tu)} – ${fmtDate(den)}`, sub: sel.length ? "Người chủ sự: " + sel.map(p => p.ten).join(", ") : "Chưa chọn người chủ sự (chỉ xét ngày chung)",
       hoi: `${label} trong khoảng ${fmtDate(tu)} – ${fmtDate(den)}${huong ? ", hướng " + huong + (args.includes("--sua-nha") ? " (sửa nhà)" : "") + (args.includes("--phu-tang") ? " (chôn thêm vào mộ cũ)" : "") : ""}`, pid: sel[0] ? sel[0].id : "", pid2: sel[1] ? sel[1].id : "", nguoi: sel.map(p => `${p.ten} (sinh năm âm lịch ${infoOf(p).nam_am})`).join("; "),
-      parts: [{ label: "Kết quả chọn ngày", text: r.text }], charts: [], cmds: [["nc", args]], ts: new Date().toISOString() };
-    if (await renderResult(box, ctx)) $("details.sec", box).open = true;
+      parts: [{ label: "Kết quả chọn ngày", text: r.text }], charts: [], cmds: [["nc", args]], ts: new Date().toISOString(), tuLuan };
+    if (await renderResult(box, ctx)) { if (tuLuan) await doLuan(box, ctx); else $("details.sec", box).open = true; }
   } catch (e) { showError(box, "Bộ tính báo lỗi: " + e.message); }
 };
 
@@ -1499,14 +1504,27 @@ function capNhatNutQue() {
   [$("#qMon").previousElementSibling, $("#qMon"), $("#qMonNote")].forEach(el => { if (el) el.style.display = on ? "none" : ""; });
   if (on && MON !== "tatca") { MON = "tatca"; $$("#qMon .chip").forEach(x => x.classList.toggle("on", x.dataset.v === "tatca")); renderCach(); }
 }
-// Hỏi trước máy chủ còn lần luận xem việc không, để khách không mất lượt xem mà không có bài luận.
-async function kiemLuanViec(box, hoi) {
-  let j = null; try { j = await callServer({ action: "kiemluan", loai: "viec", tong: VIEC_PHAN.length }, 20000); } catch (e) { j = null; }
+function capNhatNutKhac() {
+  const on = viecTuLuan();
+  $("#btnNgay").textContent = on ? "✨ Tìm ngày tốt và luận" : "Tìm ngày tốt";
+  $("#btnNha").textContent = on ? "✨ Xem phong thủy và luận" : "Xem phong thủy";
+}
+// Chọn ngày / Nhà: có tự luận lần này không (false = chỉ số liệu); null = dừng (hết lần luận, chưa trừ lượt).
+async function tuLuanLanNay(box, nut) {
+  const bo = BO_TU_LUAN; BO_TU_LUAN = false;
+  if (bo || !viecTuLuan()) return false;
+  busy(box, "Đang hỏi Điển Sư…");
+  return (await kiemLuanTruoc(box, "luan", 1, () => { BO_TU_LUAN = true; nut.click(); })) ? true : null;
+}
+// Hỏi trước máy chủ còn lần luận không, để khách không mất lượt xem mà không có bài luận.
+async function kiemLuanViec(box, hoi) { return kiemLuanTruoc(box, "viec", VIEC_PHAN.length, () => runQue(true, true)); }
+async function kiemLuanTruoc(box, loai, tong, chiSoLieu) {
+  let j = null; try { j = await callServer({ action: "kiemluan", loai, tong }, 20000); } catch (e) { j = null; }
   if (!j || j.ok || (j.ma_loi !== "het_luan_khach" && j.ma_loi !== "het_luot")) return true;   // máy chủ cũ / mất mạng: cứ làm tiếp
   box.innerHTML = `<div class="card">${j.ma_loi === "het_luan_khach" ? hetLuanHtml(j) : `<div class="notice">${esc(j.loi || "Hôm nay Điển Sư đã luận hết lượt.")}</div>`}
     <div class="small-note">Chưa trừ lượt xem nào của ${xg()}.</div>
     <div class="btns"><button class="ghost" id="qChiSoLieu">Vẫn lập quẻ, chỉ xem số liệu (tính 1 lượt)</button></div></div>`;
-  $("#qChiSoLieu").onclick = () => runQue(true, true);
+  $("#qChiSoLieu").onclick = chiSoLieu;
   return false;
 }
 $("#btnQue").onclick = () => runQue(false);
@@ -1592,6 +1610,7 @@ $("#btnNha").onclick = async () => {
   const nuoc = $$("#nhNuoc .chip.on").map(c => c.dataset.v), nui = $$("#nhNui .chip.on").map(c => c.dataset.v);
   const parts = [], cmds = [];
   if (!(await conLuot(box))) return;
+  const tuLuan = await tuLuanLanNay(box, $("#btnNha")); if (tuLuan === null) return;
   busy(box, "Đang tính phong thủy…");
   try {
     const hk = ["huyenkhong", "--huong", huong, "--nam-xay", namXay, "--nam-xem", namXem];
@@ -1599,10 +1618,10 @@ $("#btnNha").onclick = async () => {
     if (p) { const a = ["phongthuy", ...personArgs(p), "--huong", huong, "--nam-xay", namXay, "--nam-xem", namXem]; cmds.push(["tvbt", a]); const r = await py("tvbt", a); if (r.code) throw new Error(r.text); parts.push({ label: "Cung phi, Bát trạch, Cửu tinh", text: r.text }); }
     cmds.push(["nc", hk]); const r2 = await py("nc", hk); if (r2.code) throw new Error(r2.text); parts.push({ label: "Huyền không phi tinh", text: r2.text });
     const warn = (namXay === 2024 || namXay === 2044) ? "Năm 2024/2044 là năm đổi vận: nếu nhập trạch trước Lập Xuân (~4/2) thì vận khác. Mời " + xg() + " kiểm tra lại." : "";
-    const ctx = { kind: "nha", mon: "Phong thủy nhà", title: `Nhà hướng ${huong}° · nhập trạch ${namXay}`, sub: p ? `Chủ nhà: ${p.ten} · năm xem ${namXem}` : `Năm xem ${namXem}`, warn, pid: p ? p.id : "",
+    const ctx = { kind: "nha", tuLuan, mon: "Phong thủy nhà", title: `Nhà hướng ${huong}° · nhập trạch ${namXay}`, sub: p ? `Chủ nhà: ${p.ten} · năm xem ${namXem}` : `Năm xem ${namXem}`, warn, pid: p ? p.id : "",
       nguoi: p ? `${p.ten} – ${personLine(p).replace(/<[^>]+>/g, "")}` : "", hoi: `Phong thủy nhà hướng ${huong}°, nhập trạch ${namXay}${nuoc.length ? ", nước/cửa: " + nuoc.join(", ") : ""}${nui.length ? ", núi/nhà cao: " + nui.join(", ") : ""}`,
       parts, charts: [], cmds, ts: new Date().toISOString() };
-    if (await renderResult(box, ctx)) $("details.sec", box).open = true;
+    if (await renderResult(box, ctx)) { if (ctx.tuLuan) await doLuan(box, ctx); else $("details.sec", box).open = true; }
     if (p) { try { await updatePerson(p.id, { nha: { huong, namXay, nuoc, nui } }); } catch (e) {} }
   } catch (e) { showError(box, "Bộ tính báo lỗi: " + e.message); }
 };
