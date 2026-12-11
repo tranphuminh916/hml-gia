@@ -561,7 +561,11 @@ const self_ = () => PEOPLE.find(p => p.quanHe === "Bản thân");
 const coLuan = () => !!(SRV.url && SRV.info && SRV.info.co_luan);
 // Tự luận (12/2026): Xem việc, Chọn ngày, Phong thủy nhà bấm một nút là tính + luận luôn.
 // Tắt nhanh cả ba: Script Property VIEC_TU_LUAN = 0, hoặc config.js viecTuLuan: false.
-let BO_TU_LUAN = false;   // khách chọn "chỉ xem số liệu" cho lần bấm kế tiếp
+let BO_TU_LUAN = false;
+// Đang tự luận ở khung nào: bấm lại lúc đó sẽ xóa mất bài đang viết (và trừ thêm lượt), nên chặn.
+const DANG_LUAN = {};
+function dangLuan(box) { if (!DANG_LUAN[box.id]) return false; box.scrollIntoView({ behavior: "smooth", block: "start" }); toast("Điển Sư đang luận lần trước, " + xg() + " chờ xong đã."); return true; }
+async function giuLuan(box, fn) { DANG_LUAN[box.id] = true; try { await fn(); } finally { DANG_LUAN[box.id] = false; } }   // khách chọn "chỉ xem số liệu" cho lần bấm kế tiếp
 const viecTuLuan = () => coLuan() && SRV.info.viec_tu_luan !== false && !(window.SO_TU_VI && window.SO_TU_VI.viecTuLuan === false);
 // Trang xưng "Tại Hạ", gọi khách là "Thí Chủ" (chủ trang chọn, 11/2026).
 function xg() { return "Thí Chủ"; }
@@ -1442,6 +1446,7 @@ $("#ngThu").addEventListener("click", e => { const c = e.target.closest(".chip")
 $("#ngPeople").addEventListener("click", e => { const c = e.target.closest(".chip"); if (!c) return; c.classList.toggle("on"); if (c.classList.contains("on")) NG_SEL.add(c.dataset.id); else NG_SEL.delete(c.dataset.id); });
 $("#btnNgay").onclick = async () => {
   const box = $("#resNgay"), tu = $("#ngTu").value, den = $("#ngDen").value, viec = $("#ngViec").value;
+  if (dangLuan(box)) return;
   if (!tu || !den) return showError(box, "Chọn từ ngày và đến ngày.");
   const n = daysBetween(tu, den);
   if (n < 0) return showError(box, "Đến ngày phải sau từ ngày.");
@@ -1466,7 +1471,7 @@ $("#btnNgay").onclick = async () => {
     const ctx = { kind: "ngay", mon: "Chọn ngày: " + label, title: `${label}: ${fmtDate(tu)} – ${fmtDate(den)}`, sub: sel.length ? "Người chủ sự: " + sel.map(p => p.ten).join(", ") : "Chưa chọn người chủ sự (chỉ xét ngày chung)",
       hoi: `${label} trong khoảng ${fmtDate(tu)} – ${fmtDate(den)}${huong ? ", hướng " + huong + (args.includes("--sua-nha") ? " (sửa nhà)" : "") + (args.includes("--phu-tang") ? " (chôn thêm vào mộ cũ)" : "") : ""}`, pid: sel[0] ? sel[0].id : "", pid2: sel[1] ? sel[1].id : "", nguoi: sel.map(p => `${p.ten} (sinh năm âm lịch ${infoOf(p).nam_am})`).join("; "),
       parts: [{ label: "Kết quả chọn ngày", text: r.text }], charts: [], cmds: [["nc", args]], ts: new Date().toISOString(), tuLuan };
-    if (await renderResult(box, ctx)) { if (tuLuan) await doLuan(box, ctx); else $("details.sec", box).open = true; }
+    if (await renderResult(box, ctx)) { if (tuLuan) await giuLuan(box, () => doLuan(box, ctx)); else $("details.sec", box).open = true; }
   } catch (e) { showError(box, "Bộ tính báo lỗi: " + e.message); }
 };
 
@@ -1530,6 +1535,7 @@ async function kiemLuanTruoc(box, loai, tong, chiSoLieu) {
 $("#btnQue").onclick = () => runQue(false);
 async function runQue(force, chiSoLieu = false) {
   const box = $("#resQue"), hoi = $("#qHoi").value.trim();
+  if (dangLuan(box)) return;
   $("#queRepeat").innerHTML = "";
   if (!hoi) return showError(box, "Mời " + xg() + " nhập câu hỏi trước (một câu cụ thể).");
   if (!force) {
@@ -1594,7 +1600,7 @@ async function runQue(force, chiSoLieu = false) {
     }
     const ctx = { kind: MON === "tatca" ? "viec" : MON, mon: MON === "tatca" ? "Xem việc – đủ các cách" : monTen, loai: "chiem", title: `${MON === "tatca" ? "Xem việc" : monTen}: ${hoi}`, sub: `Lập lúc ${gio} ${fmtDate(ngay)} tại ${noi} · việc: ${V[1]}`, hoi, pid: nguoi ? nguoi.id : "",
       nguoi: nguoi ? `${nguoi.ten}${inf && inf.ok ? ` (tuổi ${inf.can_chi_nam}, năm âm lịch ${inf.nam_am})` : ""}` : "", parts, charts, cmds, ts: new Date().toISOString(), tuLuan };
-    if (await renderResult(box, ctx) && tuLuan) await doLuanTronDoi(box, ctx);
+    if (await renderResult(box, ctx) && tuLuan) await giuLuan(box, () => doLuanTronDoi(box, ctx));
   } catch (e) { showError(box, "Bộ tính báo lỗi: " + e.message); }
 }
 
@@ -1604,6 +1610,7 @@ $("#nhThang").innerHTML = `<option value="">(Không xem tháng)</option>` + THAN
 $("#nhChu").addEventListener("change", () => { const p = personById($("#nhChu").value); if (p && p.nha) { $("#nhHuong").value = p.nha.huong ?? ""; $("#nhNamXay").value = p.nha.namXay ?? ""; ["nuoc", "nui"].forEach(k => $$(k === "nuoc" ? "#nhNuoc .chip" : "#nhNui .chip").forEach(c => c.classList.toggle("on", (p.nha[k] || []).includes(c.dataset.v)))); } });
 $("#btnNha").onclick = async () => {
   const box = $("#resNha"), huong = parseFloat($("#nhHuong").value), namXay = parseInt($("#nhNamXay").value), namXem = +$("#nhNamXem").value || vnNow().getUTCFullYear();
+  if (dangLuan(box)) return;
   if (!(huong >= 0 && huong <= 360)) return showError(box, "Nhập độ hướng nhà từ 0 đến 360.");
   if (!(namXay >= 1800 && namXay <= 2100)) return showError(box, "Cần năm xây xong hoặc năm nhập trạch (bắt buộc để lấy vận).");
   const p = personById($("#nhChu").value), thang = $("#nhThang").value;
@@ -1621,7 +1628,7 @@ $("#btnNha").onclick = async () => {
     const ctx = { kind: "nha", tuLuan, mon: "Phong thủy nhà", title: `Nhà hướng ${huong}° · nhập trạch ${namXay}`, sub: p ? `Chủ nhà: ${p.ten} · năm xem ${namXem}` : `Năm xem ${namXem}`, warn, pid: p ? p.id : "",
       nguoi: p ? `${p.ten} – ${personLine(p).replace(/<[^>]+>/g, "")}` : "", hoi: `Phong thủy nhà hướng ${huong}°, nhập trạch ${namXay}${nuoc.length ? ", nước/cửa: " + nuoc.join(", ") : ""}${nui.length ? ", núi/nhà cao: " + nui.join(", ") : ""}`,
       parts, charts: [], cmds, ts: new Date().toISOString() };
-    if (await renderResult(box, ctx)) { if (ctx.tuLuan) await doLuan(box, ctx); else $("details.sec", box).open = true; }
+    if (await renderResult(box, ctx)) { if (ctx.tuLuan) await giuLuan(box, () => doLuan(box, ctx)); else $("details.sec", box).open = true; }
     if (p) { try { await updatePerson(p.id, { nha: { huong, namXay, nuoc, nui } }); } catch (e) {} }
   } catch (e) { showError(box, "Bộ tính báo lỗi: " + e.message); }
 };
