@@ -187,7 +187,7 @@ nav.tabbar button.on{color:var(--bd-gold)}
 .bd-door.on{border-color:#e8786b;color:#fff;background:#b3382c}
 /* cài lên màn hình như ứng dụng */
 .cai-app{position:fixed;left:10px;right:10px;bottom:calc(74px + var(--safe-b));z-index:40;display:flex;align-items:center;gap:10px;background:var(--bd-ink,#14111a);color:#e8dcc0;border:1px solid var(--bd-gold,#c9a45c);border-radius:12px;padding:10px 10px 10px 12px;box-shadow:0 6px 24px rgba(0,0,0,.35);font-size:13.5px;line-height:1.4}
-.cai-app[hidden]{display:none}
+.cai-app[hidden],.btnLuan[hidden]{display:none}
 .cai-app img{width:40px;height:40px;border-radius:9px;flex:none}
 .cai-app .ca-txt{flex:1;min-width:0}
 .cai-app .ca-txt > b{display:block;color:var(--bd-gold,#c9a45c);font-family:"Noto Serif",serif;font-size:14.5px}
@@ -559,6 +559,8 @@ function localSave() {
 }
 const self_ = () => PEOPLE.find(p => p.quanHe === "Bản thân");
 const coLuan = () => !!(SRV.url && SRV.info && SRV.info.co_luan);
+// Xem việc tự luận (12/2026): một nút lập quẻ + luận luôn. Tắt nhanh: Script Property VIEC_TU_LUAN = 0, hoặc config.js viecTuLuan: false.
+const viecTuLuan = () => coLuan() && SRV.info.viec_tu_luan !== false && !(window.SO_TU_VI && window.SO_TU_VI.viecTuLuan === false);
 // Trang xưng "Tại Hạ", gọi khách là "Thí Chủ" (chủ trang chọn, 11/2026).
 function xg() { return "Thí Chủ"; }
 function Xg() { const v = xg(); return v.charAt(0).toUpperCase() + v.slice(1); }
@@ -595,7 +597,7 @@ async function flushOutbox() {
 window.addEventListener("online", () => flushOutbox());
 async function checkServer() {
   if (!SRV.url) { $("#srvNote").innerHTML = `<div class="notice">Trang đang chạy thử, chưa nối máy chủ nên chưa lưu lại được.</div>`; return; }
-  try { SRV.info = GAS ? await gasCall({ action: "trangthai" }) : await (await fetch(SRV.url + (SRV.url.includes("?") ? "&" : "?") + "api=1&t=" + Date.now())).json(); $("#srvNote").innerHTML = ""; $("#aiNote").hidden = !coLuan(); }
+  try { SRV.info = GAS ? await gasCall({ action: "trangthai" }) : await (await fetch(SRV.url + (SRV.url.includes("?") ? "&" : "?") + "api=1&t=" + Date.now())).json(); $("#srvNote").innerHTML = ""; $("#aiNote").hidden = !coLuan(); try { capNhatNutQue(); } catch (e) {} }
   catch (e) { SRV.info = null; $("#srvNote").innerHTML = `<div class="notice">Chưa kết nối được máy chủ. ${Xg()} vẫn xem được số liệu; các lần xem sẽ được gửi khi có mạng.</div>`; }
 }
 async function initStore() {
@@ -1160,6 +1162,20 @@ async function renderResult(box, ctx) {
   const l = KHACH.luot, ghiLuot = ctx.mienPhi && l ? `<div class="small-note">Lần xem lại sau khi sửa thông tin sinh, không tính lượt · ${xg()} còn ${Math.max(0, l.duoc - l.da)}/${l.duoc} lượt.</div>`
     : ctx.daTinhLuot && l ? `<div class="small-note">Lần xem này tính 1 lượt · ${xg()} còn ${Math.max(0, l.duoc - l.da)}/${l.duoc} lượt.</div>` : "";
   const parts = ctx.parts.map((pt, k) => `<details class="sec"${k === 0 && !ctx.charts.length ? " open" : ""}><summary>${esc(pt.label)}</summary><div class="body">${renderOutput(pt.text)}</div></details>`).join("");
+  if (ctx.tuLuan) {
+    box.innerHTML = `<div class="card">
+    <h3>${esc(ctx.title)}</h3>${ctx.sub ? `<div class="kv">${esc(ctx.sub)}</div>` : ""}${ghiLuot}
+    <div class="luanBox"><div class="luan"></div>
+    <div class="btns"><button class="primary full btnLuan" hidden>${tdKe(ctx).nut}</button></div></div>
+    <details class="sec"><summary>Số liệu gốc (dành cho người biết xem)</summary><div class="body"><div class="charts"></div>${parts}</div></details>
+  </div>`;
+    const cb = $(".charts", box), sd = $("details.sec", box);
+    let daVe = false; sd.addEventListener("toggle", () => { if (sd.open && !daVe) { daVe = true; ctx.charts.forEach(c => mountChart(cb, c.html, c.label)); } });
+    $(".btnLuan", box).onclick = () => doLuanTronDoi(box, ctx);
+    box.scrollIntoView({ behavior: "smooth", block: "start" });
+    persistCtx(ctx);
+    return true;
+  }
   box.innerHTML = `<div class="card">
     <h3>${esc(ctx.title)}</h3>${ctx.sub ? `<div class="kv">${esc(ctx.sub)}</div>` : ""}${ghiLuot}
     ${ctx.warn ? `<div class="notice" style="margin-top:8px">${ctx.warn}</div>` : ""}
@@ -1477,8 +1493,24 @@ function recentSame(hoi) {
   const lim = Date.now() - 45 * 864e5;
   return LOGS.filter(l => l.loai === "chiem" && l.ts && new Date(l.ts).getTime() > lim && similar(l.hoi, hoi) >= 0.8);
 }
+function capNhatNutQue() {
+  const on = viecTuLuan();
+  $("#btnQue").textContent = on ? "✨ Hỏi Điển Sư" : "Lập quẻ";
+  [$("#qMon").previousElementSibling, $("#qMon"), $("#qMonNote")].forEach(el => { if (el) el.style.display = on ? "none" : ""; });
+  if (on && MON !== "tatca") { MON = "tatca"; $$("#qMon .chip").forEach(x => x.classList.toggle("on", x.dataset.v === "tatca")); renderCach(); }
+}
+// Hỏi trước máy chủ còn lần luận xem việc không, để khách không mất lượt xem mà không có bài luận.
+async function kiemLuanViec(box, hoi) {
+  let j = null; try { j = await callServer({ action: "kiemluan", loai: "viec", tong: VIEC_PHAN.length }, 20000); } catch (e) { j = null; }
+  if (!j || j.ok || (j.ma_loi !== "het_luan_khach" && j.ma_loi !== "het_luot")) return true;   // máy chủ cũ / mất mạng: cứ làm tiếp
+  box.innerHTML = `<div class="card">${j.ma_loi === "het_luan_khach" ? hetLuanHtml(j) : `<div class="notice">${esc(j.loi || "Hôm nay Điển Sư đã luận hết lượt.")}</div>`}
+    <div class="small-note">Chưa trừ lượt xem nào của ${xg()}.</div>
+    <div class="btns"><button class="ghost" id="qChiSoLieu">Vẫn lập quẻ, chỉ xem số liệu (tính 1 lượt)</button></div></div>`;
+  $("#qChiSoLieu").onclick = () => runQue(true, true);
+  return false;
+}
 $("#btnQue").onclick = () => runQue(false);
-async function runQue(force) {
+async function runQue(force, chiSoLieu = false) {
   const box = $("#resQue"), hoi = $("#qHoi").value.trim();
   $("#queRepeat").innerHTML = "";
   if (!hoi) return showError(box, "Mời " + xg() + " nhập câu hỏi trước (một câu cụ thể).");
@@ -1512,6 +1544,8 @@ async function runQue(force) {
   const monTen = MON_QUE.find(m => m[0] === MON)[1];
   if (MON === "maihoa" && $("#qCach .chip.on")?.dataset.v === "so" && !(+$("#qSo1").value > 0 && +$("#qSo2").value > 0)) return showError(box, "Nhập 2 số nguyên dương.");
   if (!(await conLuot(box))) return;
+  const tuLuan = MON === "tatca" && !chiSoLieu && viecTuLuan();
+  if (tuLuan) { busy(box, "Đang hỏi Điển Sư…"); if (!(await kiemLuanViec(box, hoi))) return; }
   busy(box, "Đang lập quẻ…");
   try {
     if (MON === "kymon") {
@@ -1541,8 +1575,8 @@ async function runQue(force) {
       }
     }
     const ctx = { kind: MON === "tatca" ? "viec" : MON, mon: MON === "tatca" ? "Xem việc – đủ các cách" : monTen, loai: "chiem", title: `${MON === "tatca" ? "Xem việc" : monTen}: ${hoi}`, sub: `Lập lúc ${gio} ${fmtDate(ngay)} tại ${noi} · việc: ${V[1]}`, hoi, pid: nguoi ? nguoi.id : "",
-      nguoi: nguoi ? `${nguoi.ten}${inf && inf.ok ? ` (tuổi ${inf.can_chi_nam}, năm âm lịch ${inf.nam_am})` : ""}` : "", parts, charts, cmds, ts: new Date().toISOString() };
-    await renderResult(box, ctx);
+      nguoi: nguoi ? `${nguoi.ten}${inf && inf.ok ? ` (tuổi ${inf.can_chi_nam}, năm âm lịch ${inf.nam_am})` : ""}` : "", parts, charts, cmds, ts: new Date().toISOString(), tuLuan };
+    if (await renderResult(box, ctx) && tuLuan) await doLuanTronDoi(box, ctx);
   } catch (e) { showError(box, "Bộ tính báo lỗi: " + e.message); }
 }
 
@@ -1961,16 +1995,21 @@ async function doLuanTronDoi(box, ctx, tu = 0) {
   }
   if (tu === 0) ctx.tdBai = [];
   btn.disabled = true; btn.textContent = "Đang viết bản luận…";
+  if (ctx.tuLuan) btn.hidden = true;
+  const noi = () => (K.loai === "viec" && ctx.tdBai[n - 1] ? [ctx.tdBai[n - 1], ...ctx.tdBai.slice(0, n - 1)] : ctx.tdBai).filter(Boolean).join("\n\n");
   const ve = (dang, them = "") => {
-    out.innerHTML = `<div class="luan-box">${renderMd(ctx.tdBai.filter(Boolean).join("\n\n") + (them ? "\n\n" + them : ""))}${dang ? `<div class="busy"><div class="spin"></div>${esc(dang)}</div>` : ""}</div>`;
+    out.innerHTML = `<div class="luan-box">${renderMd(noi() + (them ? "\n\n" + them : ""))}${dang ? `<div class="busy"><div class="spin"></div>${esc(dang)}</div>` : ""}</div>`;
   };
   if (TD_QUA_SERVER) {
-    await persistCtx(ctx); await flushOutbox();
-    if (OUTBOX.some(x => x.luotId === ctx.logId)) { btn.disabled = false; btn.textContent = K.nut; out.innerHTML = `<div class="notice err">Chưa gửi được lượt xem lên máy chủ (có thể do mạng). Mời ${goi} thử lại sau ít phút.</div>`; return; }
+    await persistCtx(ctx);
+    for (let k = 0; k < 150 && SRV.flushing; k++) await sleep(200);   // lần gửi trước còn đang chạy (tự luận ngay sau khi xem)
+    await flushOutbox();
+    if (OUTBOX.some(x => x.luotId === ctx.logId)) { btn.disabled = false; btn.textContent = K.nut; btn.hidden = false; out.innerHTML = `<div class="notice err">Chưa gửi được lượt xem lên máy chủ (có thể do mạng). Mời ${goi} thử lại sau ít phút.</div>`; return; }
   }
   const huongDan = await guideFor(K.guide), soLieu = tdSoLieu(ctx);
   for (let i = tu; i < n; i++) {
-    const dang = `Đang viết phần ${i + 1}/${n}: ${K.phan[i].ten}… (mỗi phần khoảng 15–30 giây, cả bài ${K.phut}; ${goi} cứ để trang mở)`;
+    const dang = ctx.tuLuan ? `Điển Sư đang luận ${i + 1}/${n}: ${K.phan[i].ten}… Cả bài ${K.phut}; ${goi} cứ để trang mở, đừng tắt màn hình.`
+      : `Đang viết phần ${i + 1}/${n}: ${K.phan[i].ten}… (mỗi phần khoảng 15–30 giây, cả bài ${K.phut}; ${goi} cứ để trang mở)`;
     ve(dang);
     let r = null;
     for (let lan = 0; lan < 2; lan++) {
@@ -1986,14 +2025,14 @@ async function doLuanTronDoi(box, ctx, tu = 0) {
       else out.insertAdjacentHTML("beforeend", `<div class="notice err" style="margin-top:8px">Phần ${i + 1} (${esc(K.phan[i].ten)}) chưa viết được: ${esc((r && r.loi) || "lỗi không rõ")}</div>
         ${i > 0 && (!r || r.ma_loi !== "het_bo") ? `<div class="btns"><button class="primary full tdTiep">Viết tiếp từ phần ${i + 1}</button></div>` : ""}`);
       const tiep = $(".tdTiep", out); if (tiep) tiep.onclick = () => doLuanTronDoi(box, ctx, i);
-      btn.disabled = false; btn.textContent = "✨ Luận lại từ đầu";
-      if (ctx.tdBai.length) { ctx.luan = ctx.tdBai.filter(Boolean).join("\n\n"); try { await persistCtx(ctx, { luan: ctx.luan, hoiThem }); } catch (e) {} }
+      btn.disabled = false; btn.textContent = "✨ Luận lại từ đầu"; btn.hidden = false;
+      if (ctx.tdBai.length) { ctx.luan = noi(); try { await persistCtx(ctx, { luan: ctx.luan, hoiThem }); } catch (e) {} }
       return;
     }
     ctx.tdBai[i] = r.text;
     if (r.conLai != null) ctx.tdConLai = r.conLai;
   }
-  ctx.luan = ctx.tdBai.join("\n\n");
+  ctx.luan = noi();
   ve("");
   let kiem = "";
   if (K.loai === "trondoi") {   // tự kiểm bản luận bằng bộ tính (lời tuyệt đối, gieo sợ hãi, thiếu rào đón…)
